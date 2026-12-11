@@ -10,3 +10,5 @@ For development setup and contribution guidelines, please see [CONTRIBUTING.md](
 
 For the driver and executor paths behind scans, writes, search and index creation,
 see the [connector architecture guide](plans/docs/00-overview.md).
+The [distributed execution plan](plans/distributed-mode.md) covers size-bounded
+scans, recoverable index builds and distributed index maintenance.

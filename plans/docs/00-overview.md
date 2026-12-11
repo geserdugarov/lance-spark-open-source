@@ -20,6 +20,10 @@ Spark SQL currently builds scalar indexes. It can search vector indexes
 created by other Lance clients. The pinned Java binding also provides a
 fragment-based vector build protocol. [Distributed vector index creation](05-distributed-vector-index-creation.md)
 
+The proposed scan changes assign physical row ranges to Spark tasks. The
+index build plan retains a source version and tracks successful segment
+attempts through publication. [Distributed execution plan](../distributed-mode.md)
+
 ## Following a query
 
 Start at `LanceDataset.newScanBuilder` for a DataSource V2 scan, or
