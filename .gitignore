@@ -103,3 +103,10 @@ spark-warehouse/
 benchmark/results/
 benchmark/data/
 benchmark/tools/
+
+# Agent tooling
+/.codex
+/.codex-*
+/.claude/*
+!/.claude/skills
+/.develop-review-loop/
