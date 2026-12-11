@@ -7,3 +7,6 @@ and machine learning training capabilities on the AI data lake powered by Lance.
 For more details, please visit the [documentation website](https://lance.org/integrations/spark).
 
 For development setup and contribution guidelines, please see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+For the driver and executor paths behind scans, writes, search and index creation,
+see the [connector architecture guide](plans/docs/00-overview.md).

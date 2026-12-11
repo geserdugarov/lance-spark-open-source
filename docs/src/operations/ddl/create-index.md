@@ -7,7 +7,9 @@ Creates a scalar index on a Lance table to accelerate queries.
 
 ## Overview
 
-The `CREATE INDEX` command builds an index on one or more columns of a Lance table. Indexing can improve the performance of queries that filter on the indexed columns. Depending on the index method, Lance Spark either uses a fragment-parallel build path or a driver-coordinated commit flow after parallel executor builds.
+The Spark SQL command builds a scalar index on one column of a Lance table.
+Executors can build several physical segments under one index name. Spark can
+also query a vector index built by another Lance client. [Vector search](../dql/vector-search.md)
 
 ## Basic Usage
 
@@ -249,40 +251,32 @@ Query the indexed column with the [SEARCH](../dql/search.md) table function.
 
 ### Deferred Index Creation
 
-Register an index without scanning any data by setting `train = false`. This commits an empty index
-(covering no rows) instantly on the driver — useful when you want the index to exist immediately and
-fill it in later, or when you intend to build it incrementally:
+Set `train = false` to register an empty index on the driver and defer the data scan.
 
 === "SQL"
     ```sql
     ALTER TABLE lance.db.users CREATE INDEX idx_id USING zonemap (id) WITH (train = false);
     ```
 
-A deferred index returns `fragments_indexed = 0` and is treated as fully unindexed: queries fall back
-to scanning the data until it is populated. There are two ways to populate it:
+A deferred index returns `fragments_indexed = 0`. Queries scan the data until
+the index covers it. A refresh populates the index across executors.
 
-- **Full distributed build (recommended):** re-run `CREATE INDEX` with the same name. This uses the
-  normal distributed build across Spark tasks and atomically replaces the empty index:
+```sql
+ALTER TABLE lance.db.users REFRESH INDEX idx_id;
+SHOW INDEXES FROM lance.db.users;
+```
 
-    ```sql
-    ALTER TABLE lance.db.users CREATE INDEX idx_id USING zonemap (id);
-    ```
-
-- **Incremental maintenance:** when only some fragments are unindexed (for example after appending
-  data to an already-built index), [`OPTIMIZE INDEX`](optimize-index.md) indexes the uncovered
-  fragments. This currently runs on the Spark driver:
-
-    ```sql
-    ALTER TABLE lance.db.users OPTIMIZE INDEX idx_id;
-    ```
+After an append, the same refresh builds the uncovered fragments. Re-running
+`CREATE INDEX` with the same name starts a full build. To add coverage and
+optionally merge existing segments on the driver, use `OPTIMIZE INDEX`.
+[Refresh index](refresh-index.md) · [Optimize index](optimize-index.md)
 
 `train = false` is supported for all index methods. Because deferred index creation does not build
 index data, `num_segments` cannot be combined with `train = false` — pass it on the eager build
 that populates the index instead.
 
 Creating a scalar index on an empty table also registers an empty index with zero fragment
-coverage. The index is immediately visible through `SHOW INDEXES`. After data is appended, populate
-it by re-running `CREATE INDEX` or calling `Dataset.optimizeIndices`.
+coverage. It appears immediately in `SHOW INDEXES` and can be populated after the first append.
 
 ## Output
 
@@ -303,15 +297,18 @@ Consider creating an index when:
 
 ## How It Works
 
-The `CREATE INDEX` command operates as follows:
+For an eager build on a populated table, Spark runs these steps.
 
-1.  **Index Build Execution**: Lance Spark chooses an execution path based on the index method. `zonemap`, `bitmap`, `label_list`, `ngram`, `bloomfilter`, `rtree`, `fts` (or `inverted`), and fragment-mode `btree` split source fragments into batches and build them in parallel. Range-mode `btree` uses Spark repartitioning and sorted preprocessed data.
-2.  **Metadata Finalization**: Lance Spark merges or commits the resulting index metadata on the driver so the new logical index becomes visible atomically.
-3.  **Transactional Commit**: A new table version is committed with the new index information. The operation is atomic and ensures that concurrent reads are not affected.
+1. The driver resolves the indexed field and pins the build to one table version.
+2. In fragment mode, each Spark task builds an uncommitted segment for its group of whole fragments.
+   Range-mode BTree repartitions by fragment ID and sorts each partition by the indexed value.
+3. The driver publishes the returned segments together in a Lance transaction. Readers of the new
+   version can use the index. `fragments_indexed` counts the live fragments covered by the new
+   segments at the committed version. A concurrent rewrite can reduce that count.
 
 ## Notes and Limitations
 
 - **Index Methods**: The `zonemap`, `bitmap`, `label_list`, `ngram`, `bloomfilter`, `rtree`, `btree`, and `fts` (or `inverted`) methods are supported for index creation.
 - **Indexed Column Count**: All supported index methods currently support exactly one indexed column.
 - **Index Replacement**: If you create an index with the same name as an existing one, the old index will be replaced by the new one.
-- **Deferred Training**: With `train = false` the index is registered empty and is populated later, either by re-running `CREATE INDEX` (a full distributed build that replaces the empty index) or through `ALTER TABLE ... OPTIMIZE INDEX` for driver-side incremental maintenance. The table-level `OPTIMIZE` command compacts fragments and does not train deferred indexes.
+- Table-level `OPTIMIZE` compacts data fragments. Use the index maintenance commands above to populate a deferred index.

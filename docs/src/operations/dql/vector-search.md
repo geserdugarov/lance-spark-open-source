@@ -1,18 +1,18 @@
 # VECTOR_SEARCH
 
-Run vector similarity search from Spark SQL using Lance namespace execution.
+Run vector similarity search on a Lance catalog table using Spark SQL.
 
 !!! warning "Spark Extension Required"
     `VECTOR_SEARCH` requires the Lance Spark SQL extension to be enabled. See [Spark SQL Extensions](../../config.md#spark-sql-extensions) for configuration details.
 
 !!! note "Namespace Tables Required"
-    `VECTOR_SEARCH` resolves the `table` argument through a Spark catalog and executes through the Lance namespace `queryTable` API. Use a Lance namespace catalog table such as `lance.default.items`, not a raw Lance dataset path.
+    `VECTOR_SEARCH` resolves the `table` argument through a Spark catalog in both execution modes. Supply the name of a Lance namespace table such as `lance.default.items`.
 
 !!! note "Named Arguments"
     Named arguments require Spark 3.5 or later. On Spark 3.4, use the positional form.
 
 !!! note "Replacing `nearest` Read Option"
-    The previous DataFrame `nearest` read option has been removed. Use `VECTOR_SEARCH` for vector similarity search so execution goes through the Lance namespace API.
+    Use the `VECTOR_SEARCH` table function for queries that previously used the DataFrame `nearest` read option.
 
 ## Basic Usage
 
@@ -66,25 +66,29 @@ The result includes the requested table columns and a nullable `_distance` float
 
 ## Execution
 
-By default, Spark plans `VECTOR_SEARCH` with one input partition and calls the Lance namespace
-`queryTable` API. When `spark.sql.lance.search.distributed.enabled=true` (see
-[Distributed Search](../../config.md#distributed-search)), Spark instead opens the dataset from its
-executors, searches vector-index segments and uncovered fragments in parallel, and globally merges
-their candidates. The merge sorts by the distance each task reported, so each
-task returns only its own top `num_results + offset` rows: a row outside a task's local top k
-cannot enter the global top k. `nprobes` and `refine_factor` apply per task.
+By default, one Spark input partition calls the Lance namespace `queryTable` API.
+To run the query on Spark executors, enable distributed search in the session.
+
+```sql
+SET spark.sql.lance.search.distributed.enabled=true;
+```
+
+Each task searches one live vector-index segment or scans one uncovered fragment
+at the planned version. With `fast_search => true`, only indexed data participates.
+With `bypass_vector_index => true`, all fragments are searched exactly. Each task
+returns up to `num_results + offset` candidates. Spark orders them by `_distance`
+and then `_rowid` before applying the requested page. `nprobes` and
+`refine_factor` apply per indexed task. [Distributed search configuration](../../config.md#distributed-search)
 
 Distributed execution treats `nprobes` as an exact probe count. A namespace server can instead
 forward it as a lower bound and let the search probe further, in which case the two paths reach
 different recall for the same tuning. Re-check recall after enabling the flag; raise `nprobes`, or
 use `bypass_vector_index => true` for an exact baseline, if the results need to be comparable.
 
-A filtered distributed search must pass `prefilter=true`, which returns the true filtered top k.
-Namespace execution defaults to `prefilter=false` and applies the filter after choosing the top k,
-which usually returns fewer rows; a distributed plan cannot reproduce that, so omitting `prefilter`
-with a `filter` fails during planning instead of silently changing the result. `lower_bound` and
-`upper_bound` are not supported either. Disable distributed execution to run any of these through
-the namespace.
+A filtered distributed search requires `prefilter => true` so Lance applies the predicate
+before selecting candidates. An approximate index can still miss a neighbor. Namespace execution
+defaults to postfiltering, which can return fewer than k rows. Use the namespace path for
+postfiltering or for distance bounds (`lower_bound` and `upper_bound`).
 
 ## Validation
 

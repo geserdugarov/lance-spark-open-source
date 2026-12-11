@@ -53,6 +53,27 @@ Query data from Lance tables using SQL or DataFrames.
     SELECT * FROM users WHERE age > 25;
     ```
 
+### Reading a projected snapshot
+
+For an ordinary table scan, the driver selects a Lance version and plans one
+Spark input partition per surviving fragment. Each executor reads the requested
+columns at that version and applies the predicates Spark pushed into Lance.
+Spark evaluates any remaining predicates. This query reads the two columns at
+version 5 of an existing events table and returns the ten highest scores.
+
+```sql
+SELECT id, score
+FROM lance.db.events VERSION AS OF 5
+WHERE score >= 0.9
+ORDER BY score DESC, id
+LIMIT 10;
+```
+
+Use `EXPLAIN FORMATTED` on the query to inspect the scan and the final Spark
+ordering. The `batch_size` read option controls how many rows a native scanner
+requests per Arrow batch. A single fragment can produce many batches in one
+Spark task. [Read options](../../config.md)
+
 ## Aggregate Queries
 
 An ungrouped query with a single `COUNT(*)` or non-distinct `COUNT(column)` can
